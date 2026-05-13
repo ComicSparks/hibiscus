@@ -2,6 +2,7 @@
 
 import 'package:flutter/foundation.dart';
 import 'package:signals/signals_flutter.dart';
+import 'package:hibiscus/src/state/cloudflare_state.dart';
 import 'package:hibiscus/src/rust/api/search.dart' as search_api;
 import 'package:hibiscus/src/rust/api/models.dart';
 
@@ -13,12 +14,12 @@ class SearchState {
   // 单例模式（首页使用）
   static final SearchState _instance = SearchState._(isSingleton: true);
   factory SearchState() => _instance;
-  
+
   // 私有构造函数
   SearchState._({this.isSingleton = false}) {
     _init();
   }
-  
+
   /// 创建独立的搜索状态实例（用于发现页）
   factory SearchState.independent({ApiSearchFilters? initialFilters}) {
     final state = SearchState._(isSingleton: false);
@@ -89,7 +90,7 @@ class SearchState {
   /// 初始化默认过滤条件
   Future<void> init() async {
     if (filters.value != null) return;
-    
+
     try {
       filters.value = await ApiSearchFilters.default_();
     } catch (e) {
@@ -109,7 +110,7 @@ class SearchState {
       );
     }
   }
-  
+
   /// 清理资源（用于独立实例）
   void dispose() {
     if (!isSingleton) {
@@ -123,7 +124,11 @@ class SearchState {
     if (filterOptions.value != null) return;
 
     try {
-      filterOptions.value = await search_api.getFilterOptions();
+      filterOptions.value = await cloudflareState.runWithAutoClearance(
+        onChallenge: () => needsCloudflare.value = true,
+        action: () => search_api.getFilterOptions(),
+      );
+      needsCloudflare.value = false;
     } catch (e) {
       debugPrint('Failed to load filter options: $e');
     }
@@ -136,10 +141,17 @@ class SearchState {
 
     try {
       final current = filters.value!.copyWith(page: page);
-      if (_shouldUseSearch(current)) {
-        return await search_api.search(filters: current);
-      }
-      return await search_api.getHomeVideos(page: page);
+      final result = await cloudflareState.runWithAutoClearance(
+        onChallenge: () => needsCloudflare.value = true,
+        action: () {
+          if (_shouldUseSearch(current)) {
+            return search_api.search(filters: current);
+          }
+          return search_api.getHomeVideos(page: page);
+        },
+      );
+      needsCloudflare.value = false;
+      return result;
     } catch (e) {
       final errorStr = e.toString();
       if (errorStr.contains('CLOUDFLARE_CHALLENGE')) {

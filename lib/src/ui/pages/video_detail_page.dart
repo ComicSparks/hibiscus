@@ -11,7 +11,7 @@ import 'package:hibiscus/src/rust/api/video.dart' as video_api;
 import 'package:hibiscus/src/rust/api/download.dart' as download_api;
 import 'package:hibiscus/src/rust/api/user.dart' as user_api;
 import 'package:hibiscus/src/rust/api/models.dart';
-import 'package:hibiscus/src/state/search_state.dart';
+import 'package:hibiscus/src/state/cloudflare_state.dart';
 import 'package:hibiscus/src/state/settings_state.dart';
 import 'package:hibiscus/src/state/download_state.dart';
 import 'package:hibiscus/src/state/user_state.dart';
@@ -36,9 +36,10 @@ class _VideoDetailState {
     error.value = null;
 
     try {
-      final detail = await video_api.getVideoDetail(videoId: videoId);
+      final detail = await cloudflareState.runWithAutoClearance(
+        action: () => video_api.getVideoDetail(videoId: videoId),
+      );
       videoDetail.value = detail;
-      
     } catch (e) {
       error.value = e.toString();
     } finally {
@@ -50,7 +51,7 @@ class _VideoDetailState {
   String? getVideoUrlForQuality(String? quality) {
     final detail = videoDetail.value;
     if (detail == null || quality == null) return null;
-    
+
     for (final q in detail.qualities) {
       if (q.quality == quality) {
         return q.url;
@@ -75,10 +76,7 @@ class _VideoDetailState {
 class VideoDetailPage extends StatefulWidget {
   final String videoId;
 
-  const VideoDetailPage({
-    super.key,
-    required this.videoId,
-  });
+  const VideoDetailPage({super.key, required this.videoId});
 
   @override
   State<VideoDetailPage> createState() => _VideoDetailPageState();
@@ -108,10 +106,7 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
   Map<String, String> get _headersForPlayer {
     final hostInfo = activeHostState.activeHost.value;
     final ua = browserState.userAgent.value ?? _kFallbackUserAgent;
-    return {
-      'User-Agent': ua,
-      'Referer': hostInfo.referer,
-    };
+    return {'User-Agent': ua, 'Referer': hostInfo.referer};
   }
 
   @override
@@ -122,7 +117,10 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
     _setupPlayerListeners();
     _loadDetail(autoPlay: true);
 
-    _historyTimer = Timer.periodic(const Duration(seconds: 5), (_) => _flushHistory());
+    _historyTimer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => _flushHistory(),
+    );
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       WebDavSyncService.autoSyncIfNeeded(context: context);
@@ -146,10 +144,10 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
     _stateSub?.cancel();
     _state.reset();
     _commentController.dispose();
-    
+
     // 释放播放器引用（单例管理）
     PlayerManager.instance.release();
-    
+
     super.dispose();
   }
 
@@ -208,7 +206,11 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
     _isCommentsLoading.value = true;
     _commentsError.value = null;
     try {
-      final list = await video_api.getVideoComments(videoId: widget.videoId, page: 1);
+      final list = await cloudflareState.runWithAutoClearance(
+        context: context,
+        action: () =>
+            video_api.getVideoComments(videoId: widget.videoId, page: 1),
+      );
       _comments.value = list.comments;
     } catch (e) {
       _commentsError.value = e.toString();
@@ -219,7 +221,10 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
 
   Future<void> _loadReplies(ApiComment parent) async {
     try {
-      final replies = await video_api.getCommentReplies(commentId: parent.id);
+      final replies = await cloudflareState.runWithAutoClearance(
+        context: context,
+        action: () => video_api.getCommentReplies(commentId: parent.id),
+      );
       final list = [..._comments.value];
       final idx = list.indexWhere((c) => c.id == parent.id);
       if (idx >= 0) {
@@ -228,9 +233,9 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('加载回复失败：$e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('加载回复失败：$e')));
     }
   }
 
@@ -239,18 +244,25 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
     if (text.isEmpty) return;
     FocusScope.of(context).unfocus();
     try {
-      await video_api.postComment(videoId: widget.videoId, content: text, replyTo: null);
+      await cloudflareState.runWithAutoClearance(
+        context: context,
+        action: () => video_api.postComment(
+          videoId: widget.videoId,
+          content: text,
+          replyTo: null,
+        ),
+      );
       _commentController.clear();
       await _loadComments();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('评论已发送')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('评论已发送')));
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('发送失败：$e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('发送失败：$e')));
     }
   }
 
@@ -273,13 +285,13 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
     _state.videoUrl.value = url;
     debugPrint('Opening video URL: $url');
     _didInitialResumeSeek = false;
-    
+
     // 先设置 _hasOpened 并更新 UI，移除封面
     if (!_hasOpened) {
       _hasOpened = true;
       if (mounted) setState(() {});
     }
-    
+
     await _player.openUrl(url, headers: _headersForPlayer, autoPlay: true);
   }
 
@@ -296,8 +308,9 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
     }
     // 切换清晰度时优先保持当前进度；首次播放则尝试从历史记录恢复。
     final currentPos = _lastPos;
-    final seekFromCurrent =
-        currentPos > Duration.zero ? currentPos : await _loadResumePosition(detail.id);
+    final seekFromCurrent = currentPos > Duration.zero
+        ? currentPos
+        : await _loadResumePosition(detail.id);
     await _openUrlWithResume(url, seekFromCurrent);
   }
 
@@ -329,13 +342,13 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
     _state.videoUrl.value = url;
     debugPrint('Opening video URL: $url (resume at ${resumeAt.inSeconds}s)');
     _didInitialResumeSeek = true;
-    
+
     // 先设置 _hasOpened 并更新 UI，移除封面
     if (!_hasOpened) {
       _hasOpened = true;
       if (mounted) setState(() {});
     }
-    
+
     await _player.openUrl(
       url,
       headers: _headersForPlayer,
@@ -348,10 +361,10 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
   Widget build(BuildContext context) {
     _lastOrientation = MediaQuery.of(context).orientation;
     // 更新播放器方向
-    if (_player is MediaKitPlayer) {
-      (_player as MediaKitPlayer).updateOrientation(_lastOrientation);
-    } else if (_player is BetterPlayerAdapter) {
-      (_player as BetterPlayerAdapter).updateOrientation(_lastOrientation);
+    if (_player case final MediaKitPlayer player) {
+      player.updateOrientation(_lastOrientation);
+    } else if (_player case final BetterPlayerAdapter player) {
+      player.updateOrientation(_lastOrientation);
     }
 
     return Scaffold(
@@ -412,11 +425,7 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Icons.error_outline,
-              size: 64,
-              color: theme.colorScheme.error,
-            ),
+            Icon(Icons.error_outline, size: 64, color: theme.colorScheme.error),
             const SizedBox(height: 16),
             Text('加载失败', style: theme.textTheme.titleLarge),
             const SizedBox(height: 8),
@@ -471,7 +480,8 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
                   const SizedBox(height: 6),
                   Text(
                     [
-                      if (detail.duration != null && detail.duration!.isNotEmpty)
+                      if (detail.duration != null &&
+                          detail.duration!.isNotEmpty)
                         '时长 ${detail.duration}',
                       if (detail.likePercent != null)
                         '👍 ${detail.likePercent}% (${detail.likesCount ?? 0}/${(detail.likesCount ?? 0) + (detail.dislikesCount ?? 0)})',
@@ -485,7 +495,8 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
                 const SizedBox(height: 16),
 
                 // 作者信息
-                if (detail.author != null) _buildAuthorInfo(context, detail.author!),
+                if (detail.author != null)
+                  _buildAuthorInfo(context, detail.author!),
 
                 const SizedBox(height: 16),
                 const Divider(),
@@ -562,9 +573,9 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
           ] else ...[
             OutlinedButton.icon(
               onPressed: () async {
-                await Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const LoginPage()),
-                );
+                await Navigator.of(
+                  context,
+                ).push(MaterialPageRoute(builder: (_) => const LoginPage()));
                 await userState.checkLoginStatus();
               },
               icon: const Icon(Icons.login),
@@ -573,12 +584,22 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
             const SizedBox(height: 12),
           ],
           if (isLoading && comments.isEmpty)
-            const Center(child: Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator()))
+            const Center(
+              child: Padding(
+                padding: EdgeInsets.all(12),
+                child: CircularProgressIndicator(),
+              ),
+            )
           else if (error != null && comments.isEmpty)
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('加载评论失败：$error', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error)),
+                Text(
+                  '加载评论失败：$error',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.error,
+                  ),
+                ),
                 const SizedBox(height: 8),
                 FilledButton.icon(
                   onPressed: _loadComments,
@@ -588,7 +609,12 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
               ],
             )
           else if (comments.isEmpty)
-            Text('暂无评论', style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant))
+            Text(
+              '暂无评论',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            )
           else ...[
             ...comments.map((c) => _buildCommentItem(context, theme, c)),
             if (isLoading)
@@ -602,7 +628,11 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
     });
   }
 
-  Widget _buildCommentItem(BuildContext context, ThemeData theme, ApiComment c) {
+  Widget _buildCommentItem(
+    BuildContext context,
+    ThemeData theme,
+    ApiComment c,
+  ) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Column(
@@ -613,7 +643,8 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
               CircleAvatar(
                 radius: 16,
                 backgroundColor: theme.colorScheme.surfaceContainerHighest,
-                backgroundImage: (c.userAvatar != null && c.userAvatar!.isNotEmpty)
+                backgroundImage:
+                    (c.userAvatar != null && c.userAvatar!.isNotEmpty)
                     ? NetworkImage(c.userAvatar!)
                     : null,
                 child: (c.userAvatar == null || c.userAvatar!.isEmpty)
@@ -648,10 +679,12 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
           Text(c.content, style: theme.textTheme.bodyMedium),
           if (c.replies.isNotEmpty) ...[
             const SizedBox(height: 8),
-            ...c.replies.map((r) => Padding(
-                  padding: const EdgeInsets.only(left: 36, top: 8),
-                  child: _buildReplyItem(context, theme, r),
-                )),
+            ...c.replies.map(
+              (r) => Padding(
+                padding: const EdgeInsets.only(left: 36, top: 8),
+                child: _buildReplyItem(context, theme, r),
+              ),
+            ),
           ],
           if (c.hasMoreReplies) ...[
             const SizedBox(height: 6),
@@ -724,22 +757,24 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
               onTap: () async {
                 await _playSelectedQuality(detail);
               },
-              child: Stack(children: [
-                Positioned.fill(
-                  child: rust_image.CachedNetworkImage(
-                    imageUrl: detail.coverUrl,
-                    fit: BoxFit.cover,
-                    errorWidget: const SizedBox(),
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: rust_image.CachedNetworkImage(
+                      imageUrl: detail.coverUrl,
+                      fit: BoxFit.cover,
+                      errorWidget: const SizedBox(),
+                    ),
                   ),
-                ),
-                Center(
-                  child: Icon(
-                    isPlaying ? Icons.pause : Icons.play_arrow,
-                    size: 48,
-                    color: Colors.white.withValues(alpha: 0.9),
+                  Center(
+                    child: Icon(
+                      isPlaying ? Icons.pause : Icons.play_arrow,
+                      size: 48,
+                      color: Colors.white.withValues(alpha: 0.9),
+                    ),
                   ),
-                ),
-              ]),
+                ],
+              ),
             ),
         ],
       ),
@@ -761,8 +796,9 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
           child: CircleAvatar(
             radius: 20,
             backgroundColor: theme.colorScheme.primaryContainer,
-            backgroundImage:
-                author.avatarUrl != null ? NetworkImage(author.avatarUrl!) : null,
+            backgroundImage: author.avatarUrl != null
+                ? NetworkImage(author.avatarUrl!)
+                : null,
             child: author.avatarUrl == null ? const Icon(Icons.person) : null,
           ),
         ),
@@ -828,15 +864,13 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             itemCount: series.videos.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 12),
+            separatorBuilder: (_, _) => const SizedBox(width: 12),
             itemBuilder: (context, index) {
               final video = series.videos[index];
               final isCurrent = index == series.currentIndex;
 
               return GestureDetector(
-                onTap: isCurrent
-                    ? null
-                  : () => context.pushVideo(video.id),
+                onTap: isCurrent ? null : () => context.pushVideo(video.id),
                 child: SizedBox(
                   width: 160,
                   child: Column(
@@ -861,9 +895,7 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
                                   fit: BoxFit.cover,
                                   borderRadius: BorderRadius.circular(6),
                                 )
-                              : Center(
-                                  child: Text(video.episode),
-                                ),
+                              : Center(child: Text(video.episode)),
                         ),
                       ),
                       const SizedBox(height: 4),
@@ -872,9 +904,7 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodySmall?.copyWith(
-                          color: isCurrent
-                              ? theme.colorScheme.primary
-                              : null,
+                          color: isCurrent ? theme.colorScheme.primary : null,
                         ),
                       ),
                     ],
@@ -966,7 +996,8 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
     final detail = _state.videoDetail.value;
     if (detail == null) return;
 
-    String selected = _state.downloadQuality.value ?? detail.qualities.first.quality;
+    String selected =
+        _state.downloadQuality.value ?? detail.qualities.first.quality;
 
     showDialog(
       context: context,
@@ -1009,9 +1040,9 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
                 downloadState.refreshTick.value++;
                 await settingsState.setDefaultDownloadQuality(selected);
                 if (!rootContext.mounted) return;
-                ScaffoldMessenger.of(rootContext).showSnackBar(
-                  SnackBar(content: Text('已添加下载: $selected')),
-                );
+                ScaffoldMessenger.of(
+                  rootContext,
+                ).showSnackBar(SnackBar(content: Text('已添加下载: $selected')));
               },
               child: const Text('添加'),
             ),
@@ -1040,9 +1071,9 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
                 if (!context.mounted) return;
                 Navigator.pop(context);
                 if (!rootContext.mounted) return;
-                ScaffoldMessenger.of(rootContext).showSnackBar(
-                  const SnackBar(content: Text('链接已复制')),
-                );
+                ScaffoldMessenger.of(
+                  rootContext,
+                ).showSnackBar(const SnackBar(content: Text('链接已复制')));
               },
             ),
             ListTile(
@@ -1077,13 +1108,22 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
           title: const Text('需要登录'),
           content: const Text('订阅功能需要登录账号。'),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
-            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('去登录')),
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('去登录'),
+            ),
           ],
         ),
       );
       if (goLogin == true && mounted) {
-        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LoginPage()));
+        await Navigator.of(
+          context,
+        ).push(MaterialPageRoute(builder: (_) => const LoginPage()));
+        if (!mounted) return;
         await userState.checkLoginStatus();
         await _state.loadVideoDetail(widget.videoId);
       }
@@ -1093,14 +1133,23 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
     ApiVideoDetail latest = detail;
     var formToken = latest.formToken;
     var userId = latest.currentUserId;
-    if (formToken == null || formToken.isEmpty || userId == null || userId.isEmpty) {
+    if (formToken == null ||
+        formToken.isEmpty ||
+        userId == null ||
+        userId.isEmpty) {
       await _state.loadVideoDetail(widget.videoId);
+      if (!mounted) return;
       latest = _state.videoDetail.value ?? latest;
       formToken = latest.formToken;
       userId = latest.currentUserId;
-      if (formToken == null || formToken.isEmpty || userId == null || userId.isEmpty) {
+      if (formToken == null ||
+          formToken.isEmpty ||
+          userId == null ||
+          userId.isEmpty) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('登录信息缺失，请刷新页面后重试')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('登录信息缺失，请刷新页面后重试')));
         return;
       }
     }
@@ -1113,27 +1162,37 @@ class _VideoDetailPageState extends State<VideoDetailPage> {
       if (curAuthor == null) return;
 
       if (curAuthor.isSubscribed) {
-        await user_api.unsubscribeAuthor(
-          artistId: curAuthor.id,
-          userId: userIdValue,
-          formToken: formTokenValue,
-          xCsrfToken: formTokenValue,
+        await cloudflareState.runWithAutoClearance(
+          action: () => user_api.unsubscribeAuthor(
+            artistId: curAuthor.id,
+            userId: userIdValue,
+            formToken: formTokenValue,
+            xCsrfToken: formTokenValue,
+          ),
         );
-        _state.videoDetail.value =
-            latest.copyWith(author: curAuthor.copyWith(isSubscribed: false));
+        if (!mounted) return;
+        _state.videoDetail.value = latest.copyWith(
+          author: curAuthor.copyWith(isSubscribed: false),
+        );
       } else {
-        await user_api.subscribeAuthor(
-          artistId: curAuthor.id,
-          userId: userIdValue,
-          formToken: formTokenValue,
-          xCsrfToken: formTokenValue,
+        await cloudflareState.runWithAutoClearance(
+          action: () => user_api.subscribeAuthor(
+            artistId: curAuthor.id,
+            userId: userIdValue,
+            formToken: formTokenValue,
+            xCsrfToken: formTokenValue,
+          ),
         );
-        _state.videoDetail.value =
-            latest.copyWith(author: curAuthor.copyWith(isSubscribed: true));
+        if (!mounted) return;
+        _state.videoDetail.value = latest.copyWith(
+          author: curAuthor.copyWith(isSubscribed: true),
+        );
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.toString())));
     }
   }
 }

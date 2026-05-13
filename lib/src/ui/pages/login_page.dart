@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:hibiscus/browser/browser_state.dart';
 import 'package:hibiscus/src/rust/api/init.dart' as init_api;
+import 'package:hibiscus/src/state/cloudflare_state.dart';
 import 'package:hibiscus/src/state/host_state.dart';
 import 'package:hibiscus/src/state/user_state.dart';
 
@@ -23,13 +24,17 @@ class _LoginPageState extends State<LoginPage> {
   late final ActiveHostInfo _hostInfo;
 
   /// 使用 browserState 中保存的 UserAgent，如果没有则使用默认值
-  String get _webviewUserAgent => browserState.userAgent.value ?? _kFallbackLoginUserAgent;
+  String get _webviewUserAgent =>
+      browserState.userAgent.value ?? _kFallbackLoginUserAgent;
 
   @override
   void initState() {
     super.initState();
     _hostInfo = activeHostState.activeHost.value;
-    _clearCookies();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _prepareLogin();
+    });
   }
 
   @override
@@ -43,6 +48,14 @@ class _LoginPageState extends State<LoginPage> {
     await cookieManager.deleteAllCookies();
   }
 
+  Future<void> _prepareLogin() async {
+    await _clearCookies();
+    if (!mounted) return;
+    await cloudflareState.ensureClearance(context);
+    if (!mounted) return;
+    setState(() {});
+  }
+
   Future<void> _finishLogin() async {
     if (_saving) return;
     setState(() => _saving = true);
@@ -51,16 +64,19 @@ class _LoginPageState extends State<LoginPage> {
       final cookieManager = CookieManager.instance();
       final cookies =
           await cookieManager.getCookies(url: WebUri(_hostInfo.loginUrl));
-      final cookieString = cookies.map((c) => '${c.name}=${c.value}').join('; ');
+      final cookieString =
+          cookies.map((c) => '${c.name}=${c.value}').join('; ');
       debugPrint('cookieString: $cookieString');
       // 显式传递域名，确保 cookies 保存到正确的域名
-      await init_api.setCookies(cookieString: cookieString, domain: _hostInfo.host);
+      await init_api.setCookies(
+          cookieString: cookieString, domain: _hostInfo.host);
       await userState.checkLoginStatus();
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.toString())));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -101,26 +117,21 @@ class _LoginPageState extends State<LoginPage> {
         ],
       ),
       body: InAppWebView(
-              initialUrlRequest: URLRequest(
-                url: WebUri(_hostInfo.loginUrl),
-              ),
-              initialOptions: InAppWebViewGroupOptions(
-                crossPlatform: InAppWebViewOptions(
-                  javaScriptEnabled: true,
-                  useShouldOverrideUrlLoading: false,
-                  userAgent: _webviewUserAgent,
-                ),
-                android: AndroidInAppWebViewOptions(
-                  domStorageEnabled: true,
-                ),
-                ios: IOSInAppWebViewOptions(
-                  allowsInlineMediaPlayback: true,
-                ),
-              ),
-              onProgressChanged: (controller, progress) {
-                _progress.value = progress / 100.0;
-              },
-            ),
+        initialUrlRequest: URLRequest(
+          url: WebUri(_hostInfo.loginUrl),
+        ),
+        initialSettings: InAppWebViewSettings(
+          javaScriptEnabled: true,
+          useShouldOverrideUrlLoading: false,
+          userAgent: _webviewUserAgent,
+          domStorageEnabled: true,
+          allowsInlineMediaPlayback: true,
+          thirdPartyCookiesEnabled: true,
+        ),
+        onProgressChanged: (controller, progress) {
+          _progress.value = progress / 100.0;
+        },
+      ),
     );
   }
 }

@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:signals/signals_flutter.dart';
+import 'package:hibiscus/src/state/cloudflare_state.dart';
 import 'package:hibiscus/src/state/subscriptions_state.dart';
 import 'package:hibiscus/src/state/user_state.dart';
 import 'package:hibiscus/src/state/settings_state.dart';
@@ -41,7 +42,8 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
 
   void _enterMultiSelect() {
     _selectedIds.value = <String>{};
-    _selectedQuality.value = settingsState.settings.value.defaultDownloadQuality;
+    _selectedQuality.value =
+        settingsState.settings.value.defaultDownloadQuality;
     _isMultiSelect.value = true;
   }
 
@@ -66,7 +68,9 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
   }
 
   void _selectAllVisible() {
-    _selectedIds.value = {for (final v in subscriptionsState.videos.value) v.id};
+    _selectedIds.value = {
+      for (final v in subscriptionsState.videos.value) v.id,
+    };
   }
 
   Future<void> _batchDownloadSelected() async {
@@ -74,7 +78,9 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
     if (ids.isEmpty) return;
 
     final quality = _selectedQuality.value;
-    final videosById = {for (final v in subscriptionsState.videos.value) v.id: v};
+    final videosById = {
+      for (final v in subscriptionsState.videos.value) v.id: v,
+    };
 
     int done = 0;
     int ok = 0;
@@ -139,9 +145,9 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
       Navigator.of(context).pop();
     }
     final total = done;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已加入下载：$ok/$total')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('已加入下载：$ok/$total')));
     _exitMultiSelect();
   }
 
@@ -199,11 +205,18 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
               ),
             Expanded(
               child: VideoPager(
-                key: ValueKey('subscriptions:$userId:${selectedAuthor ?? 'all'}'),
+                key: ValueKey(
+                  'subscriptions:$userId:${selectedAuthor ?? 'all'}',
+                ),
                 pageLoader: (page) async {
-                  final result = await user_api.getMySubscriptions(
-                    page: page,
-                    query: selectedAuthor?.isEmpty ?? true ? null : selectedAuthor,
+                  final result = await cloudflareState.runWithAutoClearance(
+                    context: context,
+                    action: () => user_api.getMySubscriptions(
+                      page: page,
+                      query: selectedAuthor?.isEmpty ?? true
+                          ? null
+                          : selectedAuthor,
+                    ),
                   );
                   if (page == 1) {
                     subscriptionsState.authors.value = result.authors;
@@ -213,7 +226,8 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                     hasNext: result.hasNext,
                   );
                 },
-                onItemsChanged: (items) => subscriptionsState.videos.value = items,
+                onItemsChanged: (items) =>
+                    subscriptionsState.videos.value = items,
                 selectionMode: isMultiSelect,
                 selectedIds: _selectedIds.value,
                 onToggleSelect: (video) => _toggleSelected(video.id),
@@ -256,7 +270,8 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                   children: [
                     CircleAvatar(
                       radius: 22,
-                      backgroundColor: theme.colorScheme.surfaceContainerHighest,
+                      backgroundColor:
+                          theme.colorScheme.surfaceContainerHighest,
                       child: Icon(selecting ? Icons.close : Icons.checklist),
                     ),
                     const SizedBox(height: 6),
@@ -298,7 +313,8 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                       ),
                       child: CircleAvatar(
                         radius: 22,
-                        backgroundColor: theme.colorScheme.surfaceContainerHighest,
+                        backgroundColor:
+                            theme.colorScheme.surfaceContainerHighest,
                         child: const Icon(Icons.all_inclusive),
                       ),
                     ),
@@ -344,10 +360,14 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                     ),
                     child: CircleAvatar(
                       radius: 22,
-                      backgroundColor: theme.colorScheme.surfaceContainerHighest,
-                      backgroundImage:
-                          avatarUrl != null ? NetworkImage(avatarUrl) : null,
-                      child: avatarUrl == null ? const Icon(Icons.person) : null,
+                      backgroundColor:
+                          theme.colorScheme.surfaceContainerHighest,
+                      backgroundImage: avatarUrl != null
+                          ? NetworkImage(avatarUrl)
+                          : null,
+                      child: avatarUrl == null
+                          ? const Icon(Icons.person)
+                          : null,
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -383,8 +403,9 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
         color: theme.colorScheme.surface,
         border: Border(
           bottom: BorderSide(
-            color: theme.colorScheme.outlineVariant
-                .withValues(alpha: theme.colorScheme.outlineVariant.a * 0.5),
+            color: theme.colorScheme.outlineVariant.withValues(
+              alpha: theme.colorScheme.outlineVariant.a * 0.5,
+            ),
           ),
         ),
       ),
@@ -402,16 +423,18 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
             itemBuilder: (context) {
               const items = ['1080P', '720P', '480P', '360P', 'auto'];
               return items
-                  .map((q) => PopupMenuItem(
-                        value: q,
-                        child: Row(
-                          children: [
-                            if (q == quality) const Icon(Icons.check, size: 18),
-                            if (q == quality) const SizedBox(width: 8),
-                            Text(q),
-                          ],
-                        ),
-                      ))
+                  .map(
+                    (q) => PopupMenuItem(
+                      value: q,
+                      child: Row(
+                        children: [
+                          if (q == quality) const Icon(Icons.check, size: 18),
+                          if (q == quality) const SizedBox(width: 8),
+                          Text(q),
+                        ],
+                      ),
+                    ),
+                  )
                   .toList();
             },
             child: OutlinedButton.icon(
@@ -431,7 +454,11 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
     );
   }
 
-  Widget _buildNeedLogin(BuildContext context, ThemeData theme, LoginStatus status) {
+  Widget _buildNeedLogin(
+    BuildContext context,
+    ThemeData theme,
+    LoginStatus status,
+  ) {
     final subtitle = switch (status) {
       LoginStatus.unknown => '正在检查登录状态…',
       LoginStatus.loggedOut => '登录后才能查看订阅更新',
@@ -444,17 +471,20 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.lock_outline,
-                size: 64,
-                color: theme.colorScheme.onSurfaceVariant.withAlpha(128)),
+            Icon(
+              Icons.lock_outline,
+              size: 64,
+              color: theme.colorScheme.onSurfaceVariant.withAlpha(128),
+            ),
             const SizedBox(height: 16),
             Text('需要登录', style: theme.textTheme.titleLarge),
             const SizedBox(height: 8),
             Text(
               subtitle,
               textAlign: TextAlign.center,
-              style: theme.textTheme.bodyMedium
-                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
             const SizedBox(height: 24),
             FilledButton.icon(

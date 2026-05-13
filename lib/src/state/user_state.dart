@@ -1,14 +1,15 @@
 // 用户状态管理
 
 import 'package:signals/signals_flutter.dart';
+import 'package:hibiscus/src/state/cloudflare_state.dart';
 import 'package:hibiscus/src/rust/api/user.dart' as user_api;
 import 'package:hibiscus/src/rust/api/init.dart' as init_api;
 
 /// 用户登录状态
 enum LoginStatus {
-  unknown,    // 初始状态
-  loggedIn,   // 已登录
-  loggedOut,  // 未登录
+  unknown, // 初始状态
+  loggedIn, // 已登录
+  loggedOut, // 未登录
 }
 
 /// 用户信息
@@ -17,7 +18,7 @@ class UserInfo {
   final String username;
   final String? avatarUrl;
   final bool isVip;
-  
+
   const UserInfo({
     required this.id,
     required this.username,
@@ -32,28 +33,30 @@ class UserState {
   static final UserState _instance = UserState._();
   factory UserState() => _instance;
   UserState._();
-  
+
   // 登录状态
   final loginStatus = signal(LoginStatus.unknown);
-  
+
   // 用户信息
   final userInfo = signal<UserInfo?>(null);
-  
+
   // Cookies（用于 Cloudflare 验证后保存）
   final cookies = signal<Map<String, String>>({});
-  
+
   // 是否正在加载
   final isLoading = signal(false);
-  
+
   /// 用户是否已登录
   bool get isLoggedIn => loginStatus.value == LoginStatus.loggedIn;
-  
+
   /// 检查登录状态
   Future<void> checkLoginStatus() async {
     isLoading.value = true;
-    
+
     try {
-      final current = await user_api.getCurrentUser();
+      final current = await cloudflareState.runWithAutoClearance(
+        action: () => user_api.getCurrentUser(),
+      );
       if (current != null && current.isLoggedIn) {
         loginStatus.value = LoginStatus.loggedIn;
         userInfo.value = UserInfo(
@@ -72,16 +75,18 @@ class UserState {
       isLoading.value = false;
     }
   }
-  
+
   /// 设置 Cookies（从 WebView 获取）
   Future<void> setCookies(Map<String, String> newCookies) async {
     cookies.value = newCookies;
     if (newCookies.isEmpty) return;
-    final cookieString = newCookies.entries.map((e) => '${e.key}=${e.value}').join('; ');
+    final cookieString = newCookies.entries
+        .map((e) => '${e.key}=${e.value}')
+        .join('; ');
     await init_api.setCookies(cookieString: cookieString);
     await checkLoginStatus();
   }
-  
+
   /// 登出
   Future<void> logout() async {
     cookies.value = {};
@@ -89,12 +94,12 @@ class UserState {
     loginStatus.value = LoginStatus.loggedOut;
     await init_api.clearCookies();
   }
-  
+
   /// 手动导入 Cookies（Linux 无 WebView 时使用）
   Future<bool> importCookies(String cookieString) async {
     try {
       final parsed = <String, String>{};
-      
+
       for (final part in cookieString.split(';')) {
         final trimmed = part.trim();
         final idx = trimmed.indexOf('=');
@@ -104,7 +109,7 @@ class UserState {
           parsed[key] = value;
         }
       }
-      
+
       if (parsed.isEmpty) return false;
 
       await init_api.setCookies(cookieString: cookieString);

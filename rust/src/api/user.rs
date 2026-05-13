@@ -472,17 +472,33 @@ pub async fn get_video_progress(video_id: String) -> anyhow::Result<Option<ApiPl
 
 /// 设置 Cookie（从 WebView 导入）
 #[frb]
-pub async fn set_cookies(_cookies: Vec<(String, String)>) -> anyhow::Result<bool> {
-    // TODO: 保存 Cookie 到持久化存储，并注入 reqwest CookieJar
+pub async fn set_cookies(cookies: Vec<(String, String)>) -> anyhow::Result<bool> {
+    let host = network::get_active_domain().host.clone();
+    if cookies.is_empty() {
+        return Ok(true);
+    }
+
+    let cookie_string = cookies
+        .iter()
+        .map(|(name, value)| format!("{}={}", name, value))
+        .collect::<Vec<_>>()
+        .join("; ");
+
+    network::set_cookies(&cookie_string, Some(&host))?;
+
+    for (name, value) in cookies {
+        storage::save_cookie(&host, &name, &value, "/", None)?;
+    }
+
     Ok(true)
 }
 
 /// 设置 Cloudflare Cookie
 #[frb]
 pub async fn set_cf_clearance(cookie_value: String) -> anyhow::Result<bool> {
-    // TODO: 保存 cf_clearance Cookie
     let host = network::get_active_domain().host.clone();
     network::set_cookies(&format!("cf_clearance={}", cookie_value), Some(&host))?;
+    storage::save_cookie(&host, "cf_clearance", &cookie_value, "/", None)?;
     Ok(true)
 }
 

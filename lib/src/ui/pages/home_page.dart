@@ -3,6 +3,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:signals/signals_flutter.dart';
+import 'package:hibiscus/src/state/cloudflare_state.dart';
 import 'package:hibiscus/src/state/search_state.dart';
 import 'package:hibiscus/src/state/settings_state.dart';
 import 'package:hibiscus/src/ui/widgets/filter_bar.dart';
@@ -13,10 +14,10 @@ import 'package:hibiscus/src/ui/widgets/video_card.dart';
 class HomePage extends StatefulWidget {
   /// 可选的独立搜索状态（用于发现页）
   final SearchState? searchState;
-  
+
   /// 页面标题（用于发现页）
   final String? title;
-  
+
   const HomePage({
     super.key,
     this.searchState,
@@ -27,7 +28,8 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> with AutomaticKeepAliveClientMixin {
+class _HomePageState extends State<HomePage>
+    with AutomaticKeepAliveClientMixin {
   final TextEditingController _searchController = TextEditingController();
   late final SearchState _searchState;
 
@@ -93,14 +95,15 @@ class _HomePageState extends State<HomePage> with AutomaticKeepAliveClientMixin 
             // 发现页顶部显示搜索框（如果有标题）
             if (widget.title != null && widget.searchState != null)
               _buildSearchField(context),
-            
+
             // 过滤条件栏
             FilterBar(
               searchState: _searchState,
               onEnterMultiSelect: () {
                 FocusScope.of(context).unfocus();
                 _searchState.enterMultiSelect(
-                  defaultQuality: settingsState.settings.value.defaultDownloadQuality,
+                  defaultQuality:
+                      settingsState.settings.value.defaultDownloadQuality,
                 );
               },
               onBatchDownload: _batchDownloadSelected,
@@ -119,11 +122,14 @@ class _HomePageState extends State<HomePage> with AutomaticKeepAliveClientMixin 
                           hasNext: result.hasNext,
                         );
                       },
-                      onItemsChanged: (items) => _searchState.videos.value = items,
+                      onItemsChanged: (items) =>
+                          _searchState.videos.value = items,
                       selectionMode: isMultiSelect,
                       selectedIds: _searchState.selectedVideoIds.value,
-                      onToggleSelect: (video) => _searchState.toggleSelected(video.id),
-                      itemBuilder: (context, video, sizeScale, selected, onTap) {
+                      onToggleSelect: (video) =>
+                          _searchState.toggleSelected(video.id),
+                      itemBuilder:
+                          (context, video, sizeScale, selected, onTap) {
                         return VideoCard(
                           video: video,
                           sizeScale: sizeScale,
@@ -142,7 +148,7 @@ class _HomePageState extends State<HomePage> with AutomaticKeepAliveClientMixin 
 
   Widget _buildSearchField(BuildContext context) {
     final theme = Theme.of(context);
-    
+
     // 发现页使用 Container 包裹
     final searchField = TextField(
       controller: _searchController,
@@ -167,7 +173,7 @@ class _HomePageState extends State<HomePage> with AutomaticKeepAliveClientMixin 
       onSubmitted: _onSearch,
       onChanged: (value) => setState(() {}),
     );
-    
+
     // 如果是发现页，添加背景容器
     if (widget.title != null) {
       return Container(
@@ -176,7 +182,7 @@ class _HomePageState extends State<HomePage> with AutomaticKeepAliveClientMixin 
         child: searchField,
       );
     }
-    
+
     return searchField;
   }
 
@@ -287,8 +293,13 @@ class _HomePageState extends State<HomePage> with AutomaticKeepAliveClientMixin 
             ),
             const SizedBox(height: 24),
             FilledButton.icon(
-              onPressed: () {
-                // TODO: 打开 WebView 进行验证
+              onPressed: () async {
+                final passed = await cloudflareState.ensureClearance(context);
+                if (!context.mounted) return;
+                if (passed) {
+                  _searchState.needsCloudflare.value = false;
+                  setState(() {});
+                }
               },
               icon: const Icon(Icons.open_in_browser),
               label: const Text('开始验证'),

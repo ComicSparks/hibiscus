@@ -5,7 +5,7 @@ use anyhow::{anyhow, Result};
 use reqwest::{
     cookie::Jar,
     dns::{Name, Resolve, Resolving},
-    header::{HeaderMap, HeaderName, HeaderValue, CONTENT_TYPE, REFERER, USER_AGENT},
+    header::{HeaderMap, HeaderName, HeaderValue, CONTENT_TYPE, REFERER, SERVER, USER_AGENT},
     Client, RequestBuilder, Url,
 };
 use std::net::{IpAddr, SocketAddr};
@@ -444,6 +444,43 @@ pub fn clear_cookies(domain: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+fn is_cloudflare_challenge_response(status: reqwest::StatusCode, headers: &HeaderMap, body: Option<&str>) -> bool {
+    let server = headers
+        .get(SERVER)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_ascii_lowercase());
+    let cf_mitigated = headers
+        .get("cf-mitigated")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_ascii_lowercase());
+
+    if cf_mitigated.as_deref() == Some("challenge") {
+        return true;
+    }
+
+    let code_matches = status == 403 || status == 503;
+    let is_cloudflare_edge = server.as_deref() == Some("cloudflare");
+    if !code_matches || !is_cloudflare_edge {
+        return false;
+    }
+
+    let Some(body) = body else {
+        return false;
+    };
+
+    let markers = [
+        "/cdn-cgi/challenge-platform/",
+        "cf-browser-verification",
+        "challenges.cloudflare.com",
+        "cf-turnstile",
+        "Checking your browser before accessing",
+        "Please verify you are human",
+        "__cf_chl_",
+    ];
+
+    markers.iter().any(|marker| body.contains(marker))
+}
+
 /// 发送 GET 请求
 pub async fn get(url: &str) -> Result<String> {
     tracing::info!("GET request: {}", url);
@@ -457,14 +494,11 @@ pub async fn get(url: &str) -> Result<String> {
             persist_response_cookies(&response, &domain);
             let status = response.status();
             tracing::info!("Response status: {}", status);
-
-            // 检查是否需要 Cloudflare 验证
-            if status == 403 || status == 503 {
-                // 返回特殊错误，让 Flutter 端知道需要 WebView 验证
-                return Err(anyhow::anyhow!("CLOUDFLARE_CHALLENGE"));
-            }
-
+            let headers = response.headers().clone();
             let text = response.text().await?;
+            if is_cloudflare_challenge_response(status, &headers, Some(&text)) {
+                return Err(anyhow!("CLOUDFLARE_CHALLENGE"));
+            }
             log::info!(
                 "url: {}, code: {}, response: {:?}",
                 url,
@@ -491,12 +525,12 @@ pub async fn post(url: &str, body: &str) -> Result<String> {
         .await?;
     let domain = active.cookie_domain().to_string();
     persist_response_cookies(&response, &domain);
-
-    if response.status() == 403 || response.status() == 503 {
-        return Err(anyhow::anyhow!("CLOUDFLARE_CHALLENGE"));
-    }
-
+    let status = response.status();
+    let headers = response.headers().clone();
     let text = response.text().await?;
+    if is_cloudflare_challenge_response(status, &headers, Some(&text)) {
+        return Err(anyhow!("CLOUDFLARE_CHALLENGE"));
+    }
     Ok(text)
 }
 
@@ -518,13 +552,12 @@ pub async fn post_with_x_csrf_token(url: &str, body: &str, x_csrf_token: &str) -
         .await?;
     let domain = active.cookie_domain().to_string();
     persist_response_cookies(&response, &domain);
-
-    if response.status() == 403 || response.status() == 503 {
-        return Err(anyhow::anyhow!("CLOUDFLARE_CHALLENGE"));
-    }
-
     let status = response.status();
+    let headers = response.headers().clone();
     let text = response.text().await?;
+    if is_cloudflare_challenge_response(status, &headers, Some(&text)) {
+        return Err(anyhow!("CLOUDFLARE_CHALLENGE"));
+    }
     let snippet: String = text.chars().take(240).collect();
     tracing::info!(
         "POST (X-CSRF-TOKEN) resp status={} len={} snippet={:?}",
@@ -657,13 +690,12 @@ pub async fn get_bytes(url: &str) -> Result<Vec<u8>> {
         .await?;
     let domain = active.cookie_domain().to_string();
     persist_response_cookies(&response, &domain);
-
     let status = response.status();
-    if status == 403 || status == 503 {
-        return Err(anyhow::anyhow!("CLOUDFLARE_CHALLENGE"));
-    }
-
+    let headers = response.headers().clone();
     let bytes = response.bytes().await?;
+    if is_cloudflare_challenge_response(status, &headers, None) {
+        return Err(anyhow!("CLOUDFLARE_CHALLENGE"));
+    }
     Ok(bytes.to_vec())
 }
 
